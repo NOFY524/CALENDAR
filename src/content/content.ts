@@ -1,73 +1,141 @@
-// src/content/content.ts
+// ── 상태 ────────────────────────────────────────────────────────
 
-import { send_message } from "../shared/message";
+let panel_open = false;
+let btn_el: HTMLElement | null = null;
+let hide_timer: ReturnType<typeof setTimeout> | null = null;
 
-const HOST_ID = "calendar-extension-host";
-const BUTTON_ID = "calendar-hover-button";
+// ── Shadow DOM 버튼 생성 ─────────────────────────────────────────
 
-function createShadowButton(): void {
-  if (document.getElementById(HOST_ID)) return;
+function create_button(): HTMLElement {
+    const host = document.createElement("div");
+    host.id = "calendar-ext-host";
 
-  const host = document.createElement("div");
-  host.id = HOST_ID;
-  Object.assign(host.style, {
-    position: "fixed",
-    right: "0",
-    top: "0",
-    width: "0",
-    height: "0",
-    zIndex: "999999",
-    overflow: "visible",
-  });
+    const shadow = host.attachShadow({ mode: "open" });
 
-  const shadowRoot = host.attachShadow({ mode: "closed" });
+    shadow.innerHTML = `
+        <style>
+            :host { all: initial; }
 
-  const style = document.createElement("style");
-  style.textContent = `
-    button {
-      position: fixed;
-      right: -48px;
-      top: 50%;
-      transform: translateY(-50%);
-      width: 48px;
-      height: 48px;
-      border-radius: 8px 0 0 8px;
-      border: none;
-      background-color: #4A90E2;
-      color: white;
-      font-size: 20px;
-      cursor: pointer;
-      transition: right 0.2s ease;
-      box-shadow: -2px 2px 8px rgba(0, 0, 0, 0.2);
-    }
+            .trigger {
+                position: fixed;
+                right: 0;
+                top: 50%;
+                transform: translateY(-50%) translateX(100%);
+                z-index: 2147483647;
 
-    button:hover {
-      background-color: #357ABD;
-    }
-  `;
+                width: 36px;
+                height: 56px;
+                background: #e94560;
+                border: none;
+                border-radius: 10px 0 0 10px;
+                cursor: pointer;
+                display: flex;
+                align-items: center;
+                justify-content: center;
 
-  const button = document.createElement("button");
-  button.id = BUTTON_ID;
-  button.innerText = "📅";
-  button.title = "Click to open calendar";
+                box-shadow: -2px 0 12px rgba(233, 69, 96, 0.5);
 
-  shadowRoot.appendChild(style);
-  shadowRoot.appendChild(button);
-  document.body.appendChild(host);
+                transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1),
+                            background 0.15s;
 
-  document.addEventListener("mousemove", (e: MouseEvent) => {
-    const threshold = window.innerWidth - 60;
-    button.style.right = e.clientX >= threshold ? "0px" : "-48px";
-  });
+                font-family: Georgia, serif;
+            }
 
-  button.addEventListener("click", async () => {
-    let result = await send_message({type: "OPEN_SIDE_PANEL"});
-    console.log(result);
-  });
+            .trigger:hover {
+                background: #c2185b;
+            }
+
+            .trigger.visible {
+                transform: translateY(-50%) translateX(0%);
+            }
+
+            .icon {
+                width: 18px;
+                height: 18px;
+                fill: white;
+            }
+        </style>
+
+        <button class="trigger" id="btn" title="Open Calendar">
+            <svg class="icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                <rect x="3" y="4" width="18" height="18" rx="3" ry="3" fill="none" stroke="white" stroke-width="2"/>
+                <line x1="3" y1="9" x2="21" y2="9" stroke="white" stroke-width="2"/>
+                <line x1="8" y1="2" x2="8" y2="6" stroke="white" stroke-width="2" stroke-linecap="round"/>
+                <line x1="16" y1="2" x2="16" y2="6" stroke="white" stroke-width="2" stroke-linecap="round"/>
+                <rect x="7" y="13" width="3" height="3" rx="1" fill="white"/>
+            </svg>
+        </button>
+    `;
+
+    const btn = shadow.getElementById("btn")!;
+    btn.addEventListener("click", on_click);
+
+    return host;
 }
 
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", createShadowButton);
-} else {
-  createShadowButton();
+// ── 표시 / 숨김 ──────────────────────────────────────────────────
+
+function show_button() {
+    if (panel_open || !btn_el) return;
+    if (hide_timer) { clearTimeout(hide_timer); hide_timer = null; }
+
+    const btn = btn_el.shadowRoot!.getElementById("btn")!;
+    btn.classList.add("visible");
 }
+
+function hide_button(delay = 400) {
+    if (hide_timer) clearTimeout(hide_timer);
+    hide_timer = setTimeout(() => {
+        const btn = btn_el?.shadowRoot?.getElementById("btn");
+        btn?.classList.remove("visible");
+    }, delay);
+}
+
+// ── 클릭 핸들러 ─────────────────────────────────────────────────
+
+function on_click() {
+    chrome.runtime.sendMessage({ type: "OPEN_SIDE_PANEL" });
+    panel_open = true;
+    hide_button(0);
+}
+
+// ── 마우스 감지 ──────────────────────────────────────────────────
+
+const TRIGGER_ZONE = 40; // px — 우측에서 이 거리 이내면 show
+
+document.addEventListener("mousemove", (e: MouseEvent) => {
+    if (panel_open) return;
+
+    const from_right = window.innerWidth - e.clientX;
+
+    if (from_right <= TRIGGER_ZONE) {
+        show_button();
+    } else {
+        hide_button();
+    }
+});
+
+// 버튼 위에 마우스 있을 때 hide 취소
+function bind_btn_hover() {
+    const btn = btn_el?.shadowRoot?.getElementById("btn");
+    if (!btn) return;
+    btn.addEventListener("mouseenter", () => {
+        if (hide_timer) { clearTimeout(hide_timer); hide_timer = null; }
+    });
+    btn.addEventListener("mouseleave", () => hide_button());
+}
+
+// ── 사이드패널 닫힘 감지 ─────────────────────────────────────────
+
+// sidepanel이 닫히면 다시 버튼 활성화
+chrome.runtime.onMessage.addListener((message: { type: string }) => {
+    if (message.type === "SIDE_PANEL_CLOSED") {
+        panel_open = false;
+    }
+});
+
+// ── 초기화 ───────────────────────────────────────────────────────
+
+btn_el = create_button();
+document.documentElement.appendChild(btn_el);
+bind_btn_hover();
